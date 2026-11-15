@@ -70,7 +70,7 @@ parser.add_argument("--target_y_range", type=float, nargs=2, default=[-2.0, 2.0]
 parser.add_argument("--target_yaw_range", type=float, nargs=2, default=[-math.pi, math.pi], help="Target yaw range (rad).")
 parser.add_argument("--hold_time", type=float, default=1.0, help="Extra time (s) held at zero command after the reach, before resampling a new target.")
 parser.add_argument("--max_lin_vel", type=float, default=1.0, help="Clamp on planned linear velocity command magnitude (m/s).")
-parser.add_argument("--max_ang_vel", type=float, default=1.0, help="Clamp on planned yaw-rate command (rad/s).")
+parser.add_argument("--max_ang_vel", type=float, default=3.14, help="Clamp on planned yaw-rate command (rad/s).")
 # --- batch / CSV comparison args ---
 parser.add_argument("--num_episodes", type=int, default=100, help="Number of episodes to run before exiting (batch mode).")
 parser.add_argument("--commands_csv", type=str, default="p2p_commands.csv", help="Shared command file; created (seeded) if missing, else reused.")

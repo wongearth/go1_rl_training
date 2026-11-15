@@ -74,7 +74,7 @@ d_vel, y_vel, lv_vel, av_vel = load_metrics("${VEL_CSV}")
 d_p2p, y_p2p, lv_p2p, av_p2p = load_metrics("${P2P_CSV}")
 
 # 3x3 Grid
-fig, axs = plt.subplots(3, 3, figsize=(7.16, 4.5))
+fig, axs = plt.subplots(3, 3, figsize=(7.16, 5.0))
 
 bins_dist = np.linspace(0, max(np.max(d_vel), np.max(d_p2p)), 20)
 bins_yaw = np.linspace(0, max(np.max(y_vel), np.max(y_p2p)), 20)

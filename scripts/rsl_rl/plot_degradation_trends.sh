@@ -22,8 +22,8 @@ matplotlib.rcParams.update({
     'font.family': 'serif',
     'font.serif': ['Times New Roman', 'Times', 'DejaVu Serif'],
     'font.size': 8,
-    'axes.labelsize': 8,
-    'axes.titlesize': 9,
+    'axes.labelsize': 6,
+    'axes.titlesize': 7,
     'legend.fontsize': 7,
     'xtick.labelsize': 7,
     'ytick.labelsize': 7,
@@ -80,7 +80,7 @@ v_yaw_s, p_yaw_s = get_array('vel', 'yaw_std'), get_array('p2p', 'yaw_std')
 v_pct, p_pct = get_array('vel', 'pct'), get_array('p2p', 'pct')
 v_vel, p_vel = get_array('vel', 'vel'), get_array('p2p', 'vel')
 
-fig, axs = plt.subplots(2, 2, figsize=(7.16, 4.5))
+fig, axs = plt.subplots(2, 2, figsize=(3.4, 3.0))
 
 def plot_trend(ax, y_vel, y_vel_std, y_p2p, y_p2p_std, title, ylabel, show_legend=False):
     ax.plot(k_vals, y_vel, 'o-', color='C0', label='CL-TVB')

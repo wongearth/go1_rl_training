@@ -124,6 +124,12 @@ def load_timeseries(path):
             eps[e]["wx"].append(float(row["wx"]))
             eps[e]["wy"].append(float(row["wy"]))
             eps[e]["wz"].append(float(row["wz"]))
+
+            # Safely extract command velocities ONLY if they exist in the CSV row
+            if "cmd_vx" in row:
+                eps[e]["cmd_vx"].append(float(row["cmd_vx"]))
+                eps[e]["cmd_vy"].append(float(row["cmd_vy"]))
+                eps[e]["cmd_wz"].append(float(row["cmd_wz"]))
             
             if row.get("target_time_s"):
                 tt[e] = float(row["target_time_s"])
@@ -251,6 +257,17 @@ def fig_timeseries(args):
     a2.plot(tc, vx_cm, label=r"$v_x$ (cm/s)", color="C0")
     a2.plot(tc, vy_cm, label=r"$v_y$ (cm/s)", color="C1")
     a2.plot(tc, wz_deg, label=r"$\omega_{z}$ (deg/s)", color="C3", ls="--")
+
+    # Only plot commands if they were found in the data
+    if "cmd_vx" in d:
+        cmd_vx_cm = clip("cmd_vx") * 100.0
+        cmd_vy_cm = clip("cmd_vy") * 100.0
+        cmd_wz_deg = clip("cmd_wz") * (180.0 / math.pi)
+
+        a2.plot(tc, cmd_vx_cm, label=r"Cmd $v_x$", color="C0", ls=":", alpha=0.6)
+        a2.plot(tc, cmd_vy_cm, label=r"Cmd $v_y$", color="C1", ls=":", alpha=0.6)
+        a2.plot(tc, cmd_wz_deg, label=r"Cmd $\omega_{z}$", color="C3", ls=":", alpha=0.6)
+        
     
     if tt is not None:
         a2.axvline(tt, color="black", ls=":")

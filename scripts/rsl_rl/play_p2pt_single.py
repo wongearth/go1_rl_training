@@ -54,7 +54,7 @@ parser.add_argument("--noise_model", type=str, default="none",
                     choices=["none", "gaussian", "drift"],
                     help="Noise on the pose-error feedback the policy reads. 'none'=clean; "
                          "'gaussian'=per-step N(0,sigma) jitter; 'drift'=jitter + accumulating random-walk bias.")
-parser.add_argument("--noise_k", type=float, default=1.0, help="Scale on the base sigmas (0=clean).")
+parser.add_argument("--noise_k", type=float, default=0.0, help="Scale on the base sigmas (0=clean).")
 parser.add_argument("--sigma_xy", type=float, default=0.02, help="Base std (m) for dx,dy at k=1 (default 2cm).")
 parser.add_argument("--sigma_yaw", type=float, default=0.026, help="Base std (rad) for heading at k=1 (~1.5deg).")
 parser.add_argument("--drift_xy_per_s", type=float, default=0.01, help="Drift RW std (m/sqrt-s) for dx,dy at k=1.")

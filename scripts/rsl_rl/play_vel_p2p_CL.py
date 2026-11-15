@@ -70,7 +70,7 @@ parser.add_argument("--target_y_range", type=float, nargs=2, default=[-2.0, 2.0]
 parser.add_argument("--target_yaw_range", type=float, nargs=2, default=[-math.pi, math.pi], help="Target yaw range (rad).")
 parser.add_argument("--hold_time", type=float, default=1.0, help="Extra time (s) held at zero command after the reach, before resampling a new target.")
 parser.add_argument("--max_lin_vel", type=float, default=1.0, help="Clamp on planned linear velocity command magnitude (m/s).")
-parser.add_argument("--max_ang_vel", type=float, default=1.0, help="Clamp on planned yaw-rate command (rad/s).")
+parser.add_argument("--max_ang_vel", type=float, default=3.14, help="Clamp on planned yaw-rate command (rad/s).")
 # --- batch / CSV comparison args ---
 parser.add_argument("--num_episodes", type=int, default=100, help="Number of episodes to run before exiting (batch mode).")
 parser.add_argument("--commands_csv", type=str, default="p2p_commands.csv", help="Shared command file; created (seeded) if missing, else reused.")
@@ -415,7 +415,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             "err_x_cm", "err_y_cm", "err_yaw_deg", 
             "pos_x", "pos_y", "pos_z", 
             "roll_deg", "pitch_deg", "yaw_deg", 
-            "vx", "vy", "vz", "wx", "wy", "wz"
+            "vx", "vy", "vz", "wx", "wy", "wz",
+            "cmd_vx", "cmd_vy", "cmd_wz"
         ])
         print(f"[CSV] exporting per-step data to {args_cli.export_csv}")
 
@@ -645,7 +646,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             else:
                 # Hold Phase: Time expired
                 Kp_pos = 2.0
-                Kp_yaw = 2.0
+                Kp_yaw = 1.0
+                # Kp_yaw = 20.0
                 vx_b = Kp_pos * perceived_err_bx
                 vy_b = Kp_pos * perceived_err_by
                 wz = Kp_yaw * perceived_yaw_err
@@ -661,10 +663,20 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             wz = max(-args_cli.max_ang_vel, min(args_cli.max_ang_vel, wz))
             ep_peak_cmd = max(ep_peak_cmd, math.hypot(vx_b, vy_b))
 
-            # OVERRIDE the command term's buffer (env 0). Shape: (num_envs, 3+).
-            cmd_term.command[0, 0] = vx_b
-            cmd_term.command[0, 1] = vy_b
-            cmd_term.command[0, 2] = wz
+            # # OVERRIDE the command term's buffer (env 0). Shape: (num_envs, 3+).
+            # cmd_term.command[0, 0] = vx_b
+            # cmd_term.command[0, 1] = vy_b
+            # cmd_term.command[0, 2] = wz
+
+            # Store the final command values for this step's CSV export
+            current_cmd_vx = vx_b
+            current_cmd_vy = vy_b
+            current_cmd_wz = wz
+
+            # OVERRIDE the command term's buffer
+            cmd_term.command[0, 0] = current_cmd_vx
+            cmd_term.command[0, 1] = current_cmd_vy
+            cmd_term.command[0, 2] = current_cmd_wz
 
 
             # ---------- CAPTURE ERROR EXACTLY AT TARGET TIME ----------
@@ -720,12 +732,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
         # per-step CSV row
         if csv_writer is not None:
-            # csv_writer.writerow([
-            #     episode_count, f"{current_episode_time:.4f}",
-            #     f"{err_bx*100.0:.4f}", f"{err_by*100.0:.4f}", f"{yaw_err*(180.0/math.pi):.4f}",
-            #     f"{current_height*100.0:.4f}", f"{current_roll*(180.0/math.pi):.4f}",
-            #     f"{current_pitch*(180.0/math.pi):.4f}", f"{target_time:.4f}",
-            # ])
             
             # Only write if no specific episode was requested, OR if it matches the current loop iteration
             if args_cli.ts_episode is None or episode_count == args_cli.ts_episode:
@@ -751,7 +757,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                     f"{err_bx*100.0:.4f}", f"{err_by*100.0:.4f}", f"{yaw_err*(180.0/math.pi):.4f}",
                     f"{pos_x:.4f}", f"{pos_y:.4f}", f"{pos_z:.4f}",
                     f"{current_roll*(180.0/math.pi):.4f}", f"{current_pitch*(180.0/math.pi):.4f}", f"{yaw_now*(180.0/math.pi):.4f}",
-                    f"{vx:.4f}", f"{vy:.4f}", f"{vz:.4f}", f"{wx:.4f}", f"{wy:.4f}", f"{wz:.4f}"
+                    f"{vx:.4f}", f"{vy:.4f}", f"{vz:.4f}", f"{wx:.4f}", f"{wy:.4f}", f"{wz:.4f}",
+                    f"{current_cmd_vx:.4f}", f"{current_cmd_vy:.4f}", f"{current_cmd_wz:.4f}" # <-- ADDED
                 ])
 
         current_episode_time += dt

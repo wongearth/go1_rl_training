@@ -24,7 +24,7 @@ P2P_CSV="data/ts_ep${EPISODE}_p2pt_${NOISE_MODEL}_k${K_STR}.csv"
 OUT_PDF="data/fig/fig_ts_ep${EPISODE}_compare_${NOISE_MODEL}_k${K_STR}.pdf"
 
 echo "[1/3] Running Velocity Replanning Simulation..."
-python scripts/rsl_rl/play_vel_p2p_single_replanning.py \
+python scripts/rsl_rl/play_vel_p2p_CL.py \
     --task Isaac-Go1-Velocity-Flat-Play-v0 \
     --commands_csv "${COMMANDS_CSV}" \
     --play_episode "${EPISODE}" \

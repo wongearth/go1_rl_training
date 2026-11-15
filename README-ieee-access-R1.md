@@ -119,24 +119,24 @@ python scripts/rsl_rl/plot_ieee_ts.py timeseries \
 # --- Velocity CL
 # ++ clean
 # First generate data
-python scripts/rsl_rl/play_vel_p2p_single_CL.py \
+python scripts/rsl_rl/play_vel_p2p_CL.py \
     --task Isaac-Go1-Velocity-Flat-Play-v0 \
-    --play_episode 84 \
+    --play_episode 12 \
     --once \
     --headless \
-    --export_csv ts_vel_CL_ep84.csv
+    --export_csv data/ts_ep12_vel_CL_drift_k0.csv
 # Then plot
 python scripts/rsl_rl/plot_ieee_ts.py timeseries \
-    --csv ts_vel_CL_ep84.csv \
-    --episode 84 \
+    --csv data/ts_ep12_vel_CL_drift_k0.csv \
+    --episode 12 \
     --margin 0.2 \
     --legend right \
-    --out fig_ts_vel_CL_ep84
+    --out data/fig/fig_ts_ep12_vel_CL
 
 # ++ drift
 # k = 2
 # First generate data
-python scripts/rsl_rl/play_vel_p2p_single_CL.py \
+python scripts/rsl_rl/play_vel_p2p_CL.py \
     --task Isaac-Go1-Velocity-Flat-Play-v0 \
     --play_episode 4 \
     --once \
@@ -152,23 +152,6 @@ python scripts/rsl_rl/plot_ieee_ts.py timeseries \
     --legend right \
     --out fig_ts_vel_CL_drift_k2_ep4
 
-# k = 3
-# First generate data
-python scripts/rsl_rl/play_vel_p2p_single_CL.py \
-    --task Isaac-Go1-Velocity-Flat-Play-v0 \
-    --play_episode 4 \
-    --once \
-    --noise_model drift \
-    --headless \
-    --noise_k 3.0 \
-    --export_csv ts_vel_CL_drift_k3_ep4.csv
-# Then plot
-python scripts/rsl_rl/plot_ieee_ts.py timeseries \
-    --csv ts_vel_CL_drift_k3_ep4.csv \
-    --episode 4 \
-    --margin 0.2 \
-    --legend right \
-    --out fig_ts_vel_CL_drift_k3_ep4
 
 # --- P2PT
 # clean
@@ -215,7 +198,7 @@ bash scripts/rsl_rl/generate_fig_ts_compare_clean.sh 84
 
 # for drift
 bash scripts/rsl_rl/generate_fig_ts_compare.sh 15 drift 3.0  
-bash scripts/rsl_rl/generate_fig_ts_compare.sh 15 none 0.0
+bash scripts/rsl_rl/generate_fig_ts_compare.sh 58 none 0.0
 
 # for side-by-side comparison
 bash scripts/rsl_rl/generate_fig_ts_sidebyside_cubic_p2pt.sh 4 
@@ -227,7 +210,7 @@ bash scripts/rsl_rl/generate_fig_ts_sidebyside.sh 4 drift 2.0 &&
 bash scripts/rsl_rl/generate_fig_ts_sidebyside.sh 4 drift 3.0
 
 # compare all 3 methods
-bash scripts/rsl_rl/generate_fig_ts_sidebyside_3methods.sh 4 drift 0
+bash scripts/rsl_rl/generate_fig_ts_sidebyside_3methods.sh 58 drift 0
 
 
 # ################## OVERVIEW COMPARATIVE PLOT
@@ -241,6 +224,7 @@ bash scripts/rsl_rl/plot_degradation_trends.sh
 # -> this generates data/fig/fig_degradation_trends.pdf file
 
 
+
 # ######################### 1 second after the target time
 # ######################## FOr analysis of the robot 1 SECOND after the target time
 python scripts/rsl_rl/analyze_post_arrival.py \
@@ -248,8 +232,93 @@ python scripts/rsl_rl/analyze_post_arrival.py \
     --csv_p2p data/results_p2pt_drift_k3.csv \
     --out_pdf data/fig/fig_post_arrival_k3.pdf
 
+# or run sh script
+bash scripts/rsl_rl/analyze_post_arrival_1s.sh drift
+# or all in one 3x2 plot (k=0, 1, 2)
+bash scripts/rsl_rl/analyze_post_arrival_1s.sh drift
 
-# ############## To see the effects if a push (spike in velocity) 0.2 second before the target time
+
+
+# analyze stats accross all episodes
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_velocity_OL.csv
+
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_velocity_CL_drift_k0.csv
+
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_drift_k0.csv
+
+
+
+
+
+# ############## To see the effects if a push (spike in velocity) 0.2 second before the target time 0.2 seconds
 # <-- need file play_p2pt_single_push.py
-bash collect_boundary_perturbation.sh Isaac-Go1-P2P_Rel_Time-Play-v0
-# --> data is  
+# -- linear
+bash scripts/rsl_rl/collect_boundary_perturbation_p2pt.sh  Isaac-Go1-P2P_Rel_Time-Play-v0 100 linear
+
+# -- angular
+bash scripts/rsl_rl/collect_boundary_perturbation_p2pt.sh  Isaac-Go1-P2P_Rel_Time-Play-v0 100 angular
+
+# --> data is saved in 
+# results_p2pt_boundary_linear_push.csv
+# results_p2pt_boundary_angular_push.csv
+
+
+# -- for velocity
+# <-- need file play_vel_p2p_CL_push.py
+# -- linear impulse
+# -- angular impulse
+bash scripts/rsl_rl/collect_boundary_perturbation_vel_CL.sh Isaac-Go1-Velocity-Flat-Play-v0 100 linear &&
+bash scripts/rsl_rl/collect_boundary_perturbation_vel_CL.sh Isaac-Go1-Velocity-Flat-Play-v0 100 angular
+
+# --> data is saved in 
+# results_vel_CL_boundary_linear_push.csv
+# results_vel_CL_boundary_angular_push.csv
+
+# then analysis
+python scripts/rsl_rl/analyze_boundary_push.py
+python scripts/rsl_rl/analyze_boundary_push.py --push_type linear
+python scripts/rsl_rl/analyze_boundary_push.py --push_type angular
+# -> give data/fig/fig_boundary_push_recovery.pdf
+# and report in DEBUG window
+
+
+
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_boundary_push_linear.csv
+
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_boundary_push_angular.csv
+
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_vel_CL_boundary_push_linear.csv
+
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_vel_CL_boundary_push_angular.csv
+
+# generate scaling plot
+# report
+bash scripts/rsl_rl/analyze_percentage_error.sh drift 0
+# plot
+bash scripts/rsl_rl/generate_scaling_scatter.sh drift 0 both
+# -> Generated data/fig/fig_error_scaling_k0_post.pdf and
+# -> Generated data/fig/fig_error_scaling_k0_target.pdf
+
+
+python scripts/rsl_rl/plot_push_recovery_stability_2x2.py
+# -> Generated data/fig/fig_push_recovery_stability_2x2.pdf
+
+
+# Play specific episode live
+python scripts/rsl_rl/play_vel_p2p_CL.py \
+    --task Isaac-Go1-Velocity-Flat-Play-v0 \
+    --commands_csv p2p_commands.csv \
+    --play_episode 12 \
+    --once \
+    --noise_model drift \
+    --noise_k 0.0 \
+    --export_csv ts_p2pt_drift_k2_ep12.csv
+
+python scripts/rsl_rl/play_vel_p2p_CL.py \
+    --task Isaac-Go1-P2P_Rel_Time-Play-v0 \
+    --commands_csv p2p_commands.csv \
+    --play_episode 4 \
+    --once \
+    --noise_model drift \
+    --noise_k 0.0 \
+    --export_csv ts_p2pt_drift_k2_ep4.csv

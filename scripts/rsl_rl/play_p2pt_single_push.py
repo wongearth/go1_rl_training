@@ -87,7 +87,8 @@ parser.add_argument("--once", action="store_true", default=False,
 parser.add_argument("--results_csv", type=str, default="results_p2pt.csv", help="Per-episode results output.")
 parser.add_argument("--append", action="store_true", default=False, help="Append to results_csv instead of overwriting.")
 
-parser.add_argument("--boundary_push", action="store_true", default=False, help="Apply a severe lateral push 0.2s before target time.")
+# parser.add_argument("--boundary_push", action="store_true", default=False, help="Apply a severe lateral push 0.2s before target time.")
+parser.add_argument("--boundary_push", type=str, default="none", choices=["none", "linear", "angular"], help="Type of boundary push to apply at T-0.2s.")
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
@@ -567,18 +568,26 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             target_time = float(cmd_term._command[0, 4].item())
 
             # TIMED BOUNDARY PERTURBATION TEST
-            if args_cli.boundary_push and not applied_boundary_push and (current_episode_time >= target_time - 0.2):
-                robot_asset = env.unwrapped.scene["robot"]
+            if args_cli.boundary_push != "none" and not applied_boundary_push and (current_episode_time >= target_time - 0.2):
                 
-                # Clone current velocity and inject a +0.5 m/s lateral spike (equivalent to a massive sudden shove)
-                root_vel = robot_asset.data.root_vel_w.clone()
-                root_vel[:, 1] += 0.5  
+                # Overwrite linear or angular velocity directly in the world frame
+                idx = torch.tensor([0], device=device)
                 
-                # Forcefully overwrite the physics engine state
-                robot_asset.write_root_velocity_to_sim(root_vel)
+                if args_cli.boundary_push == "linear":
+                    root_vel = robot_asset.data.root_vel_w.clone()
+                    root_vel[:, 1] += 0.5  # +0.5 m/s lateral spike
+                    robot_asset.write_root_velocity_to_sim(root_vel, env_ids=idx)
+                    print(f"[DEBUG] Severe 0.5 m/s linear boundary push applied at t={current_episode_time:.2f}s!")
+                
+                elif args_cli.boundary_push == "angular":
+                    root_vel = robot_asset.data.root_vel_w.clone()
+                    # Apply a massive 3.0 rad/s (~170 deg/s) angular yaw spike
+                    # Note: root_vel_w is [vx, vy, vz, wx, wy, wz]
+                    root_vel[:, 5] += 3.0  
+                    robot_asset.write_root_velocity_to_sim(root_vel, env_ids=idx)
+                    print(f"[DEBUG] Severe 3.0 rad/s angular boundary push applied at t={current_episode_time:.2f}s!")
+                
                 applied_boundary_push = True
-                print(f"[DEBUG] Severe boundary push applied at t={current_episode_time:.2f}s!")
-
 
             # ---------- CAPTURE EXACTLY AT TARGET TIME ----------
             if (not captured_at_target) and (current_episode_time >= target_time):

@@ -98,7 +98,7 @@ for w in [wz_cub, wz_vel, wz_p2p]:
     w *= (180.0 / np.pi)
 
 # Create 2x3 grid fitting 7.16 inches wide by 3.6 inches tall
-fig, axs = plt.subplots(2, 3, figsize=(7.16, 3.6), sharex=True)
+fig, axs = plt.subplots(2, 3, figsize=(7.16, 3.0), sharex=True)
 
 # ---------------- ROW 1: ERROR (cm & deg on SAME scale) ----------------
 axs[0, 1].sharey(axs[0, 0])
