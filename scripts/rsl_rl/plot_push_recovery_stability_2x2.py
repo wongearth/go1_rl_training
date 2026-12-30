@@ -29,12 +29,12 @@ def load_boundary_data(csv_path):
     
     # +1s Post-Arrival Metrics
     # Indices based on the 16-column header:
-    # 12: err_yaw_1s, 13: vel_x_1s, 14: vel_y_1s
+    # 13: vel_x_1s, 14: vel_y_1s, 15: vel_yaw_1s
     
-    yaw_1s = np.abs(data[:, 12]) * (180.0 / math.pi)       # degrees
     lin_vel_1s = np.hypot(data[:, 13], data[:, 14]) * 100.0 # cm/s
+    ang_vel_1s = np.abs(data[:, 15]) * (180.0 / math.pi)    # deg/s
     
-    return yaw_1s, lin_vel_1s
+    return lin_vel_1s, ang_vel_1s
 
 def plot_cdf(ax, data_vel, data_p2p, xlabel, title):
     if len(data_vel) > 1 and len(data_p2p) > 1:
@@ -62,24 +62,37 @@ if __name__ == "__main__":
     # Ensure output directory exists
     os.makedirs(os.path.dirname(args.out_pdf), exist_ok=True)
 
-    # 1. Load Linear Push Data
-    yaw_vel_lin, lvel_vel_lin = load_boundary_data("data/results_vel_CL_boundary_push_linear.csv")
-    yaw_p2p_lin, lvel_p2p_lin = load_boundary_data("data/results_p2pt_boundary_push_linear.csv")
+    # 1. Load Linear Push Data (Now returns Linear Vel, Angular Vel)
+    lvel_vel_lin, avel_vel_lin = load_boundary_data("data/results_vel_CL_boundary_push_linear.csv")
+    lvel_p2p_lin, avel_p2p_lin = load_boundary_data("data/results_p2pt_boundary_push_linear.csv")
 
-    # 2. Load Angular Push Data
-    yaw_vel_ang, lvel_vel_ang = load_boundary_data("data/results_vel_CL_boundary_push_angular.csv")
-    yaw_p2p_ang, lvel_p2p_ang = load_boundary_data("data/results_p2pt_boundary_push_angular.csv")
+    # 2. Load Angular Push Data (Now returns Linear Vel, Angular Vel)
+    lvel_vel_ang, avel_vel_ang = load_boundary_data("data/results_vel_CL_boundary_push_angular.csv")
+    lvel_p2p_ang, avel_p2p_ang = load_boundary_data("data/results_p2pt_boundary_push_angular.csv")
 
     # Generate a 2x2 IEEE plot grid (3.5 inches wide)
-    fig, axs = plt.subplots(2, 2, figsize=(3.5, 3.2), sharey=True)
+    fig, axs = plt.subplots(2, 2, figsize=(3.5, 2.5), sharey=True)
 
     # === ROW 1: LINEAR PUSH ===
-    plot_cdf(axs[0, 1], yaw_vel_lin, yaw_p2p_lin, 'Yaw Error (deg)', 'Yaw Stability (Linear Push)')
-    plot_cdf(axs[0, 0], lvel_vel_lin, lvel_p2p_lin, 'Linear Velocity (cm/s)', 'Damping (Linear Push)')
+    # Left: Linear Velocity Damping | Right: Angular Velocity Damping
 
+    plot_cdf(axs[0, 0], lvel_vel_lin, lvel_p2p_lin, 'Linear Velocity (cm/s)', '')
+    plot_cdf(axs[0, 1], avel_vel_lin, avel_p2p_lin, 'Angular Velocity (deg/s)', '')
+
+    # Add a shared title centered above the first row
+    axs[0, 0].annotate('Linear Push', xy=(1.0, 1.05), xycoords='axes fraction', 
+                       ha='center', va='bottom', fontsize=7)
+    
     # === ROW 2: ANGULAR PUSH ===
-    plot_cdf(axs[1, 1], yaw_vel_ang, yaw_p2p_ang, 'Yaw Error (deg)', 'Yaw Stability (Angular Push)')
-    plot_cdf(axs[1, 0], lvel_vel_ang, lvel_p2p_ang, 'Linear Velocity (cm/s)', 'Damping (Angular Push)')
+    # Left: Linear Velocity Damping | Right: Angular Velocity Damping
+    # Set titles to empty strings so we can create a shared title
+    plot_cdf(axs[1, 0], lvel_vel_ang, lvel_p2p_ang, 'Linear Velocity (cm/s)', '')
+    plot_cdf(axs[1, 1], avel_vel_ang, avel_p2p_ang, 'Angular Velocity (deg/s)', '')
+
+    # Add a shared title centered above the second row
+    axs[1, 0].annotate('Angular Push', xy=(1.0, 1.05), xycoords='axes fraction', 
+                       ha='center', va='bottom', fontsize=7)
+    
 
     # Clean up y-axis labels on the right column
     axs[0, 1].set_ylabel('')

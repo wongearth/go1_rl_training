@@ -56,13 +56,13 @@ def load_metrics(filepath):
     dist_err = np.hypot(data[:, 4], data[:, 5]) * 100.0
     yaw_err = np.abs(data[:, 6]) * (180.0 / np.pi)
     
-    # Terminal Linear Velocity (cm/s)
+    # Arrival Linear Velocity (cm/s)
     if data.shape[1] > 8:
         term_lin_vel = np.hypot(data[:, 7], data[:, 8]) * 100.0
     else:
         term_lin_vel = np.zeros_like(dist_err)
         
-    # Terminal Angular Velocity (deg/s)
+    # Arrival Angular Velocity (deg/s)
     if data.shape[1] > 9:
         term_ang_vel = np.abs(data[:, 9]) * (180.0 / np.pi)
     else:
@@ -74,7 +74,7 @@ d_vel, y_vel, lv_vel, av_vel = load_metrics("${VEL_CSV}")
 d_p2p, y_p2p, lv_p2p, av_p2p = load_metrics("${P2P_CSV}")
 
 # 3x3 Grid
-fig, axs = plt.subplots(3, 3, figsize=(7.16, 5.0))
+fig, axs = plt.subplots(3, 3, figsize=(7.16, 4.5))
 
 bins_dist = np.linspace(0, max(np.max(d_vel), np.max(d_p2p)), 20)
 bins_yaw = np.linspace(0, max(np.max(y_vel), np.max(y_p2p)), 20)
@@ -93,7 +93,7 @@ def plot_cdf(ax, data1, data2, xlabel, title):
     if ax == axs[0, 1]:  # Only add legend to the first CDF
         ax.legend()
 
-def plot_scatter(ax, data1, data2, xlabel, ylabel, title):
+def plot_scatter(ax, data1, data2, xlabel, ylabel, title, legend_loc):
     ax.scatter(data1, data2, alpha=0.6, s=10, color='C0')
     max_val = max(np.max(data1), np.max(data2))
     ax.plot([0, max_val], [0, max_val], 'k--', linewidth=1, label='equal')
@@ -101,7 +101,8 @@ def plot_scatter(ax, data1, data2, xlabel, ylabel, title):
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     ax.grid(True, alpha=0.3)
-    ax.legend(loc='lower right')
+    # ax.legend(loc='lower right')
+    ax.legend(loc=legend_loc)
 
 # ================= ROW 1: DISTANCE ERROR =================
 axs[0, 0].hist(d_vel, bins=bins_dist, alpha=0.6, label='CL-VTB', color='C0')
@@ -112,7 +113,7 @@ axs[0, 0].set_ylabel('Episodes')
 axs[0, 0].grid(True, alpha=0.3)
 
 plot_cdf(axs[0, 1], d_vel, d_p2p, 'Distance error (cm)', '(b) Distance error CDF')
-plot_scatter(axs[0, 2], d_vel, d_p2p, 'CL-VTB dist. err (cm)', 'P2P-T dist. err (cm)', '(c) Paired distance error')
+plot_scatter(axs[0, 2], d_vel, d_p2p, 'CL-VTB dist. err (cm)', 'P2P-T dist. err (cm)', '(c) Paired distance error',legend_loc='lower right')
 
 # ================= ROW 2: YAW ERROR =================
 axs[1, 0].hist(y_vel, bins=bins_yaw, alpha=0.6, color='C0')
@@ -123,24 +124,27 @@ axs[1, 0].set_ylabel('Episodes')
 axs[1, 0].grid(True, alpha=0.3)
 
 plot_cdf(axs[1, 1], y_vel, y_p2p, '|Yaw| error (deg)', '(e) Yaw error CDF')
-plot_scatter(axs[1, 2], y_vel, y_p2p, 'Velocity yaw err (deg)', 'P2P-T yaw err (deg)', '(f) Paired yaw error')
+plot_scatter(axs[1, 2], y_vel, y_p2p, 'CL-VTB yaw err (deg)', 'P2P-T yaw err (deg)', '(f) Paired yaw error',  legend_loc='lower right')
+# plot_scatter(axs[1, 2], y_vel, y_p2p, 'CL-VTB yaw err (deg)', 'P2P-T yaw err (deg)', '(f) Paired yaw error',  legend_loc='upper left')
+
 
 # ================= ROW 3: ARRIVAL VELOCITY =================
 axs[2, 0].hist(lv_vel, bins=bins_lvel, alpha=0.6, color='C0')
 axs[2, 0].hist(lv_p2p, bins=bins_lvel, alpha=0.6, color='C1')
-axs[2, 0].set_title('(g) Terminal linear velocity')
+axs[2, 0].set_title('(g) Arrival linear velocity')
 axs[2, 0].set_xlabel('Linear velocity (cm/s)')
 axs[2, 0].set_ylabel('Episodes')
 axs[2, 0].grid(True, alpha=0.3)
 
 axs[2, 1].hist(av_vel, bins=bins_avel, alpha=0.6, color='C0')
 axs[2, 1].hist(av_p2p, bins=bins_avel, alpha=0.6, color='C1')
-axs[2, 1].set_title('(h) Terminal angular velocity')
+axs[2, 1].set_title('(h) Arrival angular velocity')
 axs[2, 1].set_xlabel('Angular velocity (deg/s)')
 axs[2, 1].set_ylabel('Episodes')
 axs[2, 1].grid(True, alpha=0.3)
 
-plot_cdf(axs[2, 2], lv_vel, lv_p2p, 'Linear velocity (cm/s)', '(i) Terminal linear vel CDF')
+
+plot_cdf(axs[2, 2], lv_vel, lv_p2p, 'Linear velocity (cm/s)', '(i) Arrival linear vel CDF')
 
 # fig.tight_layout(pad=0.5)
 fig.tight_layout(pad=0.2, h_pad=0.4, w_pad=0.3)

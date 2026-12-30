@@ -33,48 +33,50 @@ def main():
     has_target_vel = 'vel_x' in df.columns and 'vel_y' in df.columns
     has_1s_metrics = 'err_x_1s' in df.columns
 
-    # Filter out near-zero commanded distances (< 0.1m) and small rotations (< 10 deg)
+    print(f"\n[INFO] Loaded {len(df)} total episodes from {args.csv}")
+    print(f"[INFO] Absolute error metrics (cm/deg) are calculated across ALL episodes.")
+
+    # Calculate percentage errors ONLY for valid episodes
+    df_pct_valid = None
     if 'cmd_x' in df.columns and 'cmd_y' in df.columns and 'cmd_yaw' in df.columns:
         cmd_dist = np.hypot(df['cmd_x'], df['cmd_y'])
         cmd_yaw_deg = np.abs(df['cmd_yaw']) * (180.0 / np.pi)
         
-        # Mask for valid episodes
-        valid_mask = (cmd_dist >= 0.1) & (cmd_yaw_deg >= 10.0)
-        df_filtered = df[valid_mask]
+        # Mask for valid episodes (for percentage calculation only)
+        valid_mask = (cmd_dist >= 0.2) & (cmd_yaw_deg >= 30.0)
+        df_pct_valid = df[valid_mask].copy()
         
-        print(f"\n[INFO] Loaded {len(df)} total episodes from {args.csv}")
-        print(f"[INFO] Analyzed {len(df_filtered)} valid episodes (Excluded cmd_dist < 0.1m or cmd_yaw < 10deg)")
+        print(f"[INFO] Percentage metrics calculated across {len(df_pct_valid)} valid episodes (Excluded cmd_dist < 0.2m or cmd_yaw < 30deg)")
         
-        valid_cmd_dist = np.hypot(df_filtered['cmd_x'], df_filtered['cmd_y'])
-        valid_cmd_yaw = np.abs(df_filtered['cmd_yaw']) # Keep in radians for direct ratio
+        valid_cmd_dist = np.hypot(df_pct_valid['cmd_x'], df_pct_valid['cmd_y'])
+        valid_cmd_yaw = np.abs(df_pct_valid['cmd_yaw']) # Keep in radians for direct ratio
     else:
-        df_filtered = df
-        valid_cmd_dist = None
-        valid_cmd_yaw = None
-        print(f"\n[INFO] Loaded {len(df)} episodes. (Missing cmd columns, skipping exclusions).")
+        print(f"[WARNING] Missing cmd columns, skipping percentage error calculations.")
 
-    if len(df_filtered) == 0:
-        print("[WARNING] No episodes matched the filter criteria.")
+    if len(df) == 0:
+        print("[WARNING] No episodes found in CSV.")
         return
 
     # =========================================================================
     # 1. AT-TARGET-TIME METRICS (t = T_target)
     # =========================================================================
     target_metrics = {}
-    target_metrics["dist err (cm)"] = np.hypot(df_filtered['err_x'], df_filtered['err_y']) * 100.0
     
-    # Distance and Yaw percentage error
-    if valid_cmd_dist is not None and valid_cmd_yaw is not None:
-        target_metrics["dist err (%)"] = (np.hypot(df_filtered['err_x'], df_filtered['err_y']) / valid_cmd_dist) * 100.0
-        target_metrics["yaw err (%)"] = (np.abs(df_filtered['err_yaw']) / valid_cmd_yaw) * 100.0
+    # Absolute errors (ALL episodes)
+    target_metrics["dist err (cm)"] = np.hypot(df['err_x'], df['err_y']) * 100.0
+    target_metrics["|x| err (cm)"] = np.abs(df['err_x']) * 100.0
+    target_metrics["|y| err (cm)"] = np.abs(df['err_y']) * 100.0
+    target_metrics["|yaw| err (deg)"] = np.abs(df['err_yaw']) * (180.0 / np.pi)
 
-    target_metrics["|x| err (cm)"] = np.abs(df_filtered['err_x']) * 100.0
-    target_metrics["|y| err (cm)"] = np.abs(df_filtered['err_y']) * 100.0
-    target_metrics["|yaw| err (deg)"] = np.abs(df_filtered['err_yaw']) * (180.0 / np.pi)
+    # Percentage errors (FILTERED episodes)
+    if df_pct_valid is not None and len(df_pct_valid) > 0:
+        target_metrics["dist err (%)"] = (np.hypot(df_pct_valid['err_x'], df_pct_valid['err_y']) / valid_cmd_dist) * 100.0
+        target_metrics["yaw err (%)"] = (np.abs(df_pct_valid['err_yaw']) / valid_cmd_yaw) * 100.0
 
+    # Velocities (ALL episodes)
     if has_target_vel:
-        target_metrics["lin vel (cm/s)"] = np.hypot(df_filtered['vel_x'], df_filtered['vel_y']) * 100.0
-        target_metrics["|yaw| vel (deg/s)"] = np.abs(df_filtered['vel_yaw']) * (180.0 / np.pi)
+        target_metrics["lin vel (cm/s)"] = np.hypot(df['vel_x'], df['vel_y']) * 100.0
+        target_metrics["|yaw| vel (deg/s)"] = np.abs(df['vel_yaw']) * (180.0 / np.pi)
 
     print_stat_block("Target Time (tg) Absolute & Percentage Errors", target_metrics)
 
@@ -84,18 +86,21 @@ def main():
     # =========================================================================
     if has_1s_metrics:
         post_metrics = {}
-        post_metrics["dist err (cm)"] = np.hypot(df_filtered['err_x_1s'], df_filtered['err_y_1s']) * 100.0
         
-        # Distance and Yaw percentage error at +1s
-        if valid_cmd_dist is not None and valid_cmd_yaw is not None:
-            post_metrics["dist err (%)"] = (np.hypot(df_filtered['err_x_1s'], df_filtered['err_y_1s']) / valid_cmd_dist) * 100.0
-            post_metrics["yaw err (%)"] = (np.abs(df_filtered['err_yaw_1s']) / valid_cmd_yaw) * 100.0
+        # Absolute errors (ALL episodes)
+        post_metrics["dist err (cm)"] = np.hypot(df['err_x_1s'], df['err_y_1s']) * 100.0
+        post_metrics["|x| err (cm)"] = np.abs(df['err_x_1s']) * 100.0
+        post_metrics["|y| err (cm)"] = np.abs(df['err_y_1s']) * 100.0
+        post_metrics["|yaw| err (deg)"] = np.abs(df['err_yaw_1s']) * (180.0 / np.pi)
+        
+        # Percentage errors (FILTERED episodes)
+        if df_pct_valid is not None and len(df_pct_valid) > 0:
+            post_metrics["dist err (%)"] = (np.hypot(df_pct_valid['err_x_1s'], df_pct_valid['err_y_1s']) / valid_cmd_dist) * 100.0
+            post_metrics["yaw err (%)"] = (np.abs(df_pct_valid['err_yaw_1s']) / valid_cmd_yaw) * 100.0
 
-        post_metrics["|x| err (cm)"] = np.abs(df_filtered['err_x_1s']) * 100.0
-        post_metrics["|y| err (cm)"] = np.abs(df_filtered['err_y_1s']) * 100.0
-        post_metrics["|yaw| err (deg)"] = np.abs(df_filtered['err_yaw_1s']) * (180.0 / np.pi)
-        post_metrics["lin vel (cm/s)"] = np.hypot(df_filtered['vel_x_1s'], df_filtered['vel_y_1s']) * 100.0
-        post_metrics["|yaw| vel (deg/s)"] = np.abs(df_filtered['vel_yaw_1s']) * (180.0 / np.pi)
+        # Velocities (ALL episodes)
+        post_metrics["lin vel (cm/s)"] = np.hypot(df['vel_x_1s'], df['vel_y_1s']) * 100.0
+        post_metrics["|yaw| vel (deg/s)"] = np.abs(df['vel_yaw_1s']) * (180.0 / np.pi)
 
         print_stat_block("Post-Arrival (+1s) Absolute & Percentage Errors", post_metrics)
 

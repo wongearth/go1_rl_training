@@ -3,17 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Velocity-based Point-to-Point playback for RSL-RL.
+"""Velocity-based Point-to-Point playback for RSL-RL (Open-Loop Cubic Spline).
 
 Uses a *velocity-tracking* policy to perform a point-to-point timed reach by
 generating a cubic-spline (rest-to-rest) velocity profile in the world frame
-from the robot's current pose to a random target pose within a target time,
-then feeding that profile -- rotated into the current base frame -- to the
-policy as (vx, vy, wz) commands each step.
-
-This is the "velocity RL + open-loop path planning" baseline, meant to be
-compared directly against the P2P-timed policy. Error reporting/plots match
-play_p2p_time_single3_all.py so the two are directly comparable.
+from the robot's current pose to a target pose within a target time, then
+feeding that open-loop profile -- rotated into the current base frame -- to
+the policy as (vx, vy, wz) commands each step.
 """
 
 """Launch Isaac Sim Simulator first."""
@@ -34,8 +30,8 @@ from isaaclab.utils.math import euler_xyz_from_quat
 import torch
 
 # add argparse arguments
-parser = argparse.ArgumentParser(description="Play a velocity policy as a P2P timed reach with cubic-spline velocity profiles.")
-parser.add_argument("--video", action="store_true", default=False, help="Record videos during training.")
+parser = argparse.ArgumentParser(description="Play a velocity policy as a P2P timed reach with open-loop cubic-spline velocity profiles.")
+parser.add_argument("--video", action="store_true", default=False, help="Record videos during playback.")
 parser.add_argument("--video_length", type=int, default=200, help="Length of the recorded video (in steps).")
 parser.add_argument(
     "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
@@ -60,7 +56,7 @@ parser.add_argument(
 )
 parser.add_argument("--export_csv", type=str, default="",
                     help="If set, write per-step time-series (episode, time, err_x/y/yaw, height, roll, pitch) to this CSV.")
-parser.add_argument("--ortho_size", type=float, default=0.0,
+parser.add_argument("--ortho_size", type=float, default=7.0,
                     help="If > 0, use an orthographic top-down camera with this vertical view span in meters "
                          "(e.g. 3.0 tight on the robot, 12.0 wide). 0 = leave the perspective camera as-is.")
 # --- P2P-via-velocity specific args ---
@@ -75,7 +71,7 @@ parser.add_argument("--max_ang_vel", type=float, default=3.14, help="Clamp on pl
 parser.add_argument("--num_episodes", type=int, default=100, help="Number of episodes to run before exiting (batch mode).")
 parser.add_argument("--commands_csv", type=str, default="p2p_commands.csv", help="Shared command file; created (seeded) if missing, else reused.")
 parser.add_argument("--commands_seed", type=int, default=42, help="Seed used ONLY when creating the shared command file.")
-parser.add_argument("--results_csv", type=str, default="results_velocity.csv", help="Per-episode results output for this (velocity) run.")
+parser.add_argument("--results_csv", type=str, default="results_velocity_OL.csv", help="Per-episode results output for this (open-loop velocity) run.")
 parser.add_argument("--play_episode", type=int, default=None,
                     help="Play ONLY this row index from the commands CSV, looping it forever so you can watch it. "
                          "Omit to play all rows once (or use --cycle to loop through all rows forever).")
@@ -92,8 +88,17 @@ parser.add_argument("--random_targets", action="store_true", default=False,
                          "--commands_csv. Like the P2P play script's default behavior.")
 parser.add_argument("--target_seed", type=int, default=42,
                     help="RNG seed for --random_targets (change for a different sequence).")
+# --- CLI parity with play_vel_p2p_CL.py (open-loop does not use pose feedback) ---
+parser.add_argument("--noise_model", type=str, default="none", choices=["none", "gaussian", "drift"])
+parser.add_argument("--noise_k", type=float, default=0.0)
+parser.add_argument("--sigma_xy", type=float, default=0.02)
+parser.add_argument("--sigma_yaw", type=float, default=0.026)
+parser.add_argument("--drift_xy_per_s", type=float, default=0.01)
+parser.add_argument("--drift_yaw_per_s", type=float, default=0.009)
+parser.add_argument("--noise_seed", type=int, default=0)
 parser.add_argument("--ts_episode", type=int, default=None,
                     help="If set, ONLY save timeseries data for this specific episode index (prevents giant CSVs).")
+parser.add_argument("--video_folder", type=str, default="", help="Output folder for recorded video (default: <log_dir>/videos/play).")
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
@@ -188,7 +193,7 @@ def cubic_vel(a1, a2, a3, t):
 
 @hydra_task_config(args_cli.task, args_cli.agent)
 def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlBaseRunnerCfg):
-    """Play a velocity policy as a P2P timed reach."""
+    """Play a velocity policy as a P2P timed reach (open-loop cubic spline)."""
     # grab task name for checkpoint path
     task_name = args_cli.task.split(":")[-1]
     train_task_name = task_name.replace("-Play", "")
@@ -205,11 +210,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # world-anchored camera (does NOT follow the robot) -- fixed view of the
     # arena so you can watch the robot walk across the frame toward its target.
     env_cfg.viewer.origin_type = "world"
-    # angled overhead view: high and back, looking at the origin where the robot
-    # starts. Good for seeing the robot tip/fall (unlike pure top-down).
     env_cfg.viewer.eye = (0.0, 0.00, 10.0)
     env_cfg.viewer.lookat = (0.0, 0.0, 0.0)
-
 
     # specify directory for logging experiments
     log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
@@ -235,9 +237,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # ==========================================================
     # ORTHOGRAPHIC TOP-DOWN CAMERA (optional, --ortho_size > 0)
-    # Orthographic = zero perspective distortion; the robot stays the same
-    # apparent size regardless of distance, and ortho_size sets exactly how much
-    # ground is visible (the view limit). Small = zoomed in, still perfectly flat.
     # ==========================================================
     if args_cli.ortho_size and args_cli.ortho_size > 0.0:
         try:
@@ -271,15 +270,21 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     if isinstance(env.unwrapped, DirectMARLEnv):
         env = multi_agent_to_single_agent(env)
 
-    # wrap for video recording
+    # wrap for video recording (matches play_vel_p2p_CL.py)
     if args_cli.video:
+        video_folder = args_cli.video_folder if args_cli.video_folder else os.path.join(log_dir, "videos", "play")
+        ep_str = f"ep{args_cli.play_episode:02d}" if args_cli.play_episode is not None else "ep_rand"
+        k_str = str(int(args_cli.noise_k)) if float(args_cli.noise_k).is_integer() else str(args_cli.noise_k)
+        video_prefix = f"video_{ep_str}_vel_p2p_OL_{args_cli.noise_model}_k{k_str}"
+
         video_kwargs = {
-            "video_folder": os.path.join(log_dir, "videos", "play"),
+            "video_folder": video_folder,
+            "name_prefix": video_prefix,
             "step_trigger": lambda step: step == 0,
             "video_length": args_cli.video_length,
             "disable_logger": True,
         }
-        print("[INFO] Recording videos during training.")
+        print("[INFO] Recording videos during playback.")
         print_dict(video_kwargs, nesting=4)
         env = gym.wrappers.RecordVideo(env, **video_kwargs)
 
@@ -335,15 +340,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         Returns fresh observations."""
         with torch.inference_mode():
             env.reset()
-            # env-0 origin in world (accounts for the scene's per-env spacing)
             env_origin = base_env.scene.env_origins[0]
             root_state = robot.data.default_root_state[0:1].clone()
-            # position: put base XY exactly at env-0 origin, keep default spawn height
             root_state[0, 0] = env_origin[0]
             root_state[0, 1] = env_origin[1]
-            # orientation: identity yaw (default_root_state already upright)
             root_state[0, 3:7] = torch.tensor([1.0, 0.0, 0.0, 0.0], device=device)
-            # zero all velocities
             root_state[0, 7:13] = 0.0
             idx = torch.tensor([0], device=device)
             robot.write_root_pose_to_sim(root_state[:, 0:7], env_ids=idx)
@@ -377,21 +378,18 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # ==========================================================
 
     # ==========================================================
-    # DATA TRACKING VARIABLES FOR PLOTTING (match P2P script)
+    # DATA TRACKING VARIABLES FOR PLOTTING (match vel_p2p_CL)
     # ==========================================================
     history_err_x = []
     history_err_y = []
     history_err_yaw = []
+    history_vel_x = []
+    history_vel_y = []
+    history_vel_yaw = []
     history_height = []   # actual root height (cm)
     history_roll = []     # actual body roll (deg)
     history_pitch = []    # actual body pitch (deg)
     history_time = []
-    history_vx = []
-    history_vy = []
-    history_vz = []
-    history_wx = []
-    history_wy = []
-    history_wz = []
 
     current_episode_time = 0.0
     episode_count = 0
@@ -403,16 +401,16 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         csv_file = open(args_cli.export_csv, "w", newline="")
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow([
-            "episode", "time_s", "target_time_s", 
-            "err_x_cm", "err_y_cm", "err_yaw_deg", 
-            "pos_x", "pos_y", "pos_z", 
-            "roll_deg", "pitch_deg", "yaw_deg", 
-            "vx", "vy", "vz", "wx", "wy", "wz"
+            "episode", "time_s", "target_time_s",
+            "err_x_cm", "err_y_cm", "err_yaw_deg",
+            "pos_x", "pos_y", "pos_z",
+            "roll_deg", "pitch_deg", "yaw_deg",
+            "vx", "vy", "vz", "wx", "wy", "wz",
+            "cmd_vx", "cmd_vy", "cmd_wz"
         ])
         print(f"[CSV] exporting per-step data to {args_cli.export_csv}")
 
-    # Auto-save the per-episode commands alongside the export CSV so the P2P
-    # script can replay the exact same targets for a matched comparison.
+    # Auto-save the per-episode commands alongside the export CSV
     cmd_csv_file = None
     cmd_csv_writer = None
     if args_cli.export_csv:
@@ -433,7 +431,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             print("[WARN] Falling back to --plot_mode save.")
             args_cli.plot_mode = "save"
 
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10), sharex=True)
+    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(10, 12), sharex=True)
 
     # ==========================================================
     # P2P-VIA-VELOCITY STATE
@@ -441,8 +439,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     hold_time = float(args_cli.hold_time)
 
     # ---- TARGET SOURCE ----
-    # --random_targets: sample from the ranges with a seeded RNG (like P2P play).
-    # otherwise: read from --commands_csv (shared, reproducible).
     target_rng = None
     commands = None
     if args_cli.random_targets:
@@ -476,25 +472,17 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         results_writer.writerow(["cmd_x", "cmd_y", "cmd_yaw", "target_time",
                                  "err_x", "err_y", "err_yaw", "vel_x", "vel_y", "vel_yaw",
                                  "err_x_1s", "err_y_1s", "err_yaw_1s", "vel_x_1s", "vel_y_1s", "vel_yaw_1s"])
-        
+
     print(f"[INFO] {'Appending' if args_cli.append else 'Writing'} per-episode results to: {args_cli.results_csv}")
 
     def sample_target_and_plan():
-        """Build the plan for episode `episode_count` from the SHARED command row.
-
-        cmd_x, cmd_y, cmd_yaw are base-frame relative targets; the robot starts
-        at the floor origin (yaw~0) each episode, so base frame == world frame at
-        planning time. Returns a dict holding the plan + absolute world target.
-        """
-        # current world pose (env 0) -- robot is at origin after reset_to_origin()
+        """Build the open-loop cubic spline plan for episode `episode_count`."""
         p_now = robot.data.root_pos_w[0, :2].detach().cpu().numpy()  # (x, y)
         quat_now = robot.data.root_quat_w[0]
         _, _, yaw_now_t = euler_xyz_from_quat(quat_now.unsqueeze(0))
         yaw_now = float(yaw_now_t[0].item())
 
-        # ---- choose this episode's target ----
         if target_rng is not None:
-            # random_targets mode: sample from the ranges
             dx_b = float(target_rng.uniform(*args_cli.target_x_range))
             dy_b = float(target_rng.uniform(*args_cli.target_y_range))
             dyaw = float(target_rng.uniform(*args_cli.target_yaw_range))
@@ -502,7 +490,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             print(f"[TARGET] random ep{episode_count}: dx={dx_b:.2f} dy={dy_b:.2f} "
                   f"dyaw={math.degrees(dyaw):.0f}deg T={target_time:.2f}s")
         else:
-            # CSV mode
             if args_cli.play_episode is not None:
                 row_idx = args_cli.play_episode
             else:
@@ -510,12 +497,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             dx_b, dy_b, dyaw, target_time = commands[row_idx]
             print(f"[CYCLE] playing row {row_idx} of {len(commands)}")
 
-        # auto-save the command used (for paired comparison with the other script)
         if cmd_csv_writer is not None:
             cmd_csv_writer.writerow([f"{dx_b:.6f}", f"{dy_b:.6f}", f"{dyaw:.6f}", f"{target_time:.6f}"])
             cmd_csv_file.flush()
 
-        # rotate base-frame offset into world
         cos_y, sin_y = math.cos(yaw_now), math.sin(yaw_now)
         tx = p_now[0] + cos_y * dx_b - sin_y * dy_b
         ty = p_now[1] + sin_y * dx_b + cos_y * dy_b
@@ -524,13 +509,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         # cubic coefficients (world frame, rest-to-rest over target_time)
         ax1_, ax2_, ax3_ = cubic_rest_to_rest(p_now[0], tx, target_time)
         ay1_, ay2_, ay3_ = cubic_rest_to_rest(p_now[1], ty, target_time)
-        # for yaw, go the short way: plan over the wrapped delta
         yaw_delta = wrap_to_pi(torch.tensor(tyaw - yaw_now)).item()
         aw1_, aw2_, aw3_ = cubic_rest_to_rest(0.0, yaw_delta, target_time)
 
         plan = {
             "target_time": target_time,
-            "cmd": (dx_b, dy_b, dyaw),   # base-frame command as stored in the CSV
+            "cmd": (dx_b, dy_b, dyaw),
             "target_w": np.array([tx, ty, tyaw]),
             "start_w": np.array([p_now[0], p_now[1], yaw_now]),
             "coef_x": (ax1_, ax2_, ax3_),
@@ -554,43 +538,29 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     plan = sample_target_and_plan()
     draw_target_marker(plan)
 
-    # # per-episode budget + error-at-target-time capture
-    # target_time = plan["target_time"]
-    # episode_len = target_time + hold_time
-    # captured_at_target = False
-    # tgt_err_dist = None   # distance error (m) sampled exactly at target time
-    # tgt_err_yaw = None    # yaw error (rad) sampled exactly at target time
-    # tgt_err_x = None      # signed base-frame x error (m) at target time
-    # tgt_err_y = None      # signed base-frame y error (m) at target time
-    # # diagnostic: where did the robot start this episode (world xy)
-    # start_xy = robot.data.root_pos_w[0, :2].clone()
-    # ep_peak_cmd = 0.0     # peak commanded base-frame speed this episode
-
     # per-episode budget + error-at-target-time capture
     target_time = plan["target_time"]
     episode_len = target_time + hold_time
-    
-    # Existing target latch (expanded with velocities)
+
     captured_at_target = False
     tgt_err_dist = tgt_err_yaw = tgt_err_x = tgt_err_y = 0.0
     tgt_vel_x = tgt_vel_y = tgt_vel_yaw = 0.0
     target_time_mark = 0.0
-    
-    # NEW: +1s latch
+
+    # +1s latch
     captured_at_1s = False
     err_x_1s = err_y_1s = err_yaw_1s = 0.0
     vel_x_1s = vel_y_1s = vel_yaw_1s = 0.0
-    
+
     start_xy = robot.data.root_pos_w[0, :2].clone()
     ep_peak_cmd = 0.0
-
 
     # ==========================================================
     # Simulate environment
     # ==========================================================
     while simulation_app.is_running() and timestep < max_steps:
         with torch.inference_mode():
-            # ---------- BUILD VELOCITY COMMAND FROM SPLINE ----------
+            # ---------- BUILD VELOCITY COMMAND FROM OPEN-LOOP CUBIC SPLINE ----------
             t_plan = min(current_episode_time, target_time)  # clamp to reach window
             in_reach = current_episode_time <= target_time
 
@@ -601,8 +571,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             else:
                 vx_w = vy_w = wz = 0.0  # hold phase
 
-            # rotate world-frame planned linear velocity into CURRENT base frame,
-            # because the policy consumes base-frame (vx, vy) commands.
+            # rotate world-frame planned linear velocity into CURRENT base frame
             quat_now = robot.data.root_quat_w[0]
             _, _, yaw_now_t = euler_xyz_from_quat(quat_now.unsqueeze(0))
             yaw_now = float(yaw_now_t[0].item())
@@ -619,14 +588,16 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             wz = max(-args_cli.max_ang_vel, min(args_cli.max_ang_vel, wz))
             ep_peak_cmd = max(ep_peak_cmd, math.hypot(vx_b, vy_b))
 
+            current_cmd_vx = vx_b
+            current_cmd_vy = vy_b
+            current_cmd_wz = wz
+
             # OVERRIDE the command term's buffer (env 0). Shape: (num_envs, 3+).
-            cmd_term.command[0, 0] = vx_b
-            cmd_term.command[0, 1] = vy_b
-            cmd_term.command[0, 2] = wz
+            cmd_term.command[0, 0] = current_cmd_vx
+            cmd_term.command[0, 1] = current_cmd_vy
+            cmd_term.command[0, 2] = current_cmd_wz
 
             # ---------- CAPTURE ERROR *BEFORE* STEP ----------
-            # target-relative error in the robot's CURRENT base frame (cm / deg),
-            # computed from ground-truth world state (no base_pose command exists).
             p_now = robot.data.root_pos_w[0, :2]
             tgt = torch.tensor(plan["target_w"][:2], device=device, dtype=torch.float32)
             err_w = tgt - p_now  # world-frame position error
@@ -638,19 +609,16 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             final_yaw = yaw_err
 
             # ---------- CAPTURE ERROR EXACTLY AT TARGET TIME ----------
-            # The first step whose timestamp reaches target_time is the reported
-            # reach error, regardless of the extra hold phase that follows.
             if (not captured_at_target) and (current_episode_time >= target_time):
                 tgt_err_dist = final_dist
                 tgt_err_yaw = final_yaw
-                tgt_err_x = err_bx      
+                tgt_err_x = err_bx
                 tgt_err_y = err_by
                 tgt_vel_x = robot.data.root_lin_vel_b[0, 0].item()
                 tgt_vel_y = robot.data.root_lin_vel_b[0, 1].item()
                 tgt_vel_yaw = robot.data.root_ang_vel_b[0, 2].item()
                 captured_at_target = True
                 target_time_mark = current_episode_time
-
 
             # ---------- CAPTURE POST-ARRIVAL DATA (+1s) ----------
             if (not captured_at_1s) and (current_episode_time >= target_time + 1.0):
@@ -661,7 +629,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                 vel_y_1s = robot.data.root_lin_vel_b[0, 1].item()
                 vel_yaw_1s = robot.data.root_ang_vel_b[0, 2].item()
                 captured_at_1s = True
-
 
             # actual body state (height, roll, pitch)
             current_height = robot.data.root_pos_w[0, 2].item()
@@ -681,39 +648,35 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         history_roll.append(current_roll * (180.0 / math.pi))
         history_pitch.append(current_pitch * (180.0 / math.pi))
         history_time.append(current_episode_time)
-        history_vx.append(robot.data.root_lin_vel_b[0, 0].item()* 100.0)
-        history_vy.append(robot.data.root_lin_vel_b[0, 1].item()* 100.0)
-        history_vz.append(robot.data.root_lin_vel_b[0, 2].item()* 100.0)
-        history_wx.append(robot.data.root_ang_vel_b[0, 0].item()* (180.0 / math.pi))
-        history_wy.append(robot.data.root_ang_vel_b[0, 1].item()* (180.0 / math.pi))
-        history_wz.append(robot.data.root_ang_vel_b[0, 2].item()* (180.0 / math.pi))
 
-        # per-step CSV row
+        current_vel_b = robot.data.root_lin_vel_b[0]
+        current_ang_vel_b = robot.data.root_ang_vel_b[0]
+        history_vel_x.append(current_vel_b[0].item() * 100.0)
+        history_vel_y.append(current_vel_b[1].item() * 100.0)
+        history_vel_yaw.append(current_ang_vel_b[2].item() * (180.0 / math.pi))
+
         # ---------- CONDITIONAL PER-STEP CSV EXPORT ----------
         if csv_writer is not None:
-            # Only write if no specific episode was requested, OR if it matches the current episode
-            if args_cli.ts_episode is None or episode_count == args_cli.ts_episode:
-                # Extract global position
+            ep_label = args_cli.play_episode if args_cli.play_episode is not None else episode_count
+            if args_cli.ts_episode is None or ep_label == args_cli.ts_episode:
                 pos_x = robot.data.root_pos_w[0, 0].item()
                 pos_y = robot.data.root_pos_w[0, 1].item()
                 pos_z = robot.data.root_pos_w[0, 2].item()
-                
-                # Extract local base velocities
+
                 vx = robot.data.root_lin_vel_b[0, 0].item()
                 vy = robot.data.root_lin_vel_b[0, 1].item()
                 vz = robot.data.root_lin_vel_b[0, 2].item()
                 wx = robot.data.root_ang_vel_b[0, 0].item()
                 wy = robot.data.root_ang_vel_b[0, 1].item()
-                wz = robot.data.root_ang_vel_b[0, 2].item()
+                wz_b = robot.data.root_ang_vel_b[0, 2].item()
 
                 csv_writer.writerow([
-                    # episode_count, f"{current_episode_time:.4f}", f"{target_time:.4f}",
-                    args_cli.play_episode if args_cli.play_episode is not None else episode_count, f"{current_episode_time:.4f}", f"{target_time:.4f}",
+                    ep_label, f"{current_episode_time:.4f}", f"{target_time:.4f}",
                     f"{err_bx*100.0:.4f}", f"{err_by*100.0:.4f}", f"{yaw_err*(180.0/math.pi):.4f}",
                     f"{pos_x:.4f}", f"{pos_y:.4f}", f"{pos_z:.4f}",
                     f"{current_roll*(180.0/math.pi):.4f}", f"{current_pitch*(180.0/math.pi):.4f}", f"{yaw_now*(180.0/math.pi):.4f}",
-                    f"{vx:.4f}", f"{vy:.4f}", f"{vz:.4f}", 
-                    f"{wx:.4f}", f"{wy:.4f}", f"{wz:.4f}"
+                    f"{vx:.4f}", f"{vy:.4f}", f"{vz:.4f}", f"{wx:.4f}", f"{wy:.4f}", f"{wz_b:.4f}",
+                    f"{current_cmd_vx:.4f}", f"{current_cmd_vy:.4f}", f"{current_cmd_wz:.4f}"
                 ])
 
         current_episode_time += dt
@@ -722,19 +685,28 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         episode_over = (current_episode_time >= episode_len) or dones[0].item()
 
         if episode_over:
-            # report the error sampled EXACTLY at target time (fall back to the
-            # latest error if the env terminated before target time was reached).
             if captured_at_target:
                 rep_dist, rep_yaw = tgt_err_dist, tgt_err_yaw
                 rep_x, rep_y = tgt_err_x, tgt_err_y
+                rep_vx, rep_vy, rep_vyaw = tgt_vel_x, tgt_vel_y, tgt_vel_yaw
                 mark = target_time_mark
             else:
                 rep_dist, rep_yaw = final_dist, final_yaw
                 rep_x, rep_y = err_bx, err_by
+                rep_vx = robot.data.root_lin_vel_b[0, 0].item()
+                rep_vy = robot.data.root_lin_vel_b[0, 1].item()
+                rep_vyaw = robot.data.root_ang_vel_b[0, 2].item()
                 mark = current_episode_time
+
+            if not captured_at_1s:
+                err_x_1s, err_y_1s, err_yaw_1s = err_bx, err_by, yaw_err
+                vel_x_1s = robot.data.root_lin_vel_b[0, 0].item()
+                vel_y_1s = robot.data.root_lin_vel_b[0, 1].item()
+                vel_yaw_1s = robot.data.root_ang_vel_b[0, 2].item()
+
             print(f"[DEBUG] Episode Complete! Error @ target time -> Distance: {rep_dist*100:.2f} cm | Yaw: {abs(rep_yaw)/math.pi*180:.1f} deg")
             print(f"[DEBUG] Target Time was: {target_time:.2f}s (sampled at t={mark:.2f}s) | Episode lasted: {current_episode_time:.2f}s")
-            # ---- STALL/DRIFT DIAGNOSTIC ----
+
             moved = torch.norm(robot.data.root_pos_w[0, :2] - start_xy).item()
             cmd_dist = math.hypot(plan["cmd"][0], plan["cmd"][1])
             print(f"[DIAG] robot moved {moved:.2f} m  (commanded reach {cmd_dist:.2f} m)  "
@@ -744,46 +716,32 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             elif rep_dist > 0.4:
                 print("[DIAG]  -> MOVED but missed: drifted / wrong direction / overshoot.")
 
-            # ---------- WRITE RESULT ROW (command + error at target time) ----------
+            # ---------- WRITE RESULT ROW ----------
             cmd_x, cmd_y, cmd_yaw = plan["cmd"]
-            # results_writer.writerow([
-            
-            #     f"{cmd_x:.6f}", f"{cmd_y:.6f}", f"{cmd_yaw:.6f}", f"{target_time:.6f}",
-            #     f"{rep_x:.6f}", f"{rep_y:.6f}", f"{rep_yaw:.6f}",
-            # ])
-            if not captured_at_1s:
-                err_x_1s, err_y_1s, err_yaw_1s = err_bx, err_by, yaw_err
-                vel_x_1s = robot.data.root_lin_vel_b[0, 0].item()
-                vel_y_1s = robot.data.root_lin_vel_b[0, 1].item()
-                vel_yaw_1s = robot.data.root_ang_vel_b[0, 2].item()
-
             results_writer.writerow([
                 f"{cmd_x:.6f}", f"{cmd_y:.6f}", f"{cmd_yaw:.6f}", f"{target_time:.6f}",
-                f"{tgt_err_x:.6f}", f"{tgt_err_y:.6f}", f"{tgt_err_yaw:.6f}",
-                f"{tgt_vel_x:.6f}", f"{tgt_vel_y:.6f}", f"{tgt_vel_yaw:.6f}",
+                f"{rep_x:.6f}", f"{rep_y:.6f}", f"{rep_yaw:.6f}",
+                f"{rep_vx:.6f}", f"{rep_vy:.6f}", f"{rep_vyaw:.6f}",
                 f"{err_x_1s:.6f}", f"{err_y_1s:.6f}", f"{err_yaw_1s:.6f}",
                 f"{vel_x_1s:.6f}", f"{vel_y_1s:.6f}", f"{vel_yaw_1s:.6f}"
             ])
-
-
             results_file.flush()
 
             if len(history_time) > 1:
                 ax1.clear()
                 ax2.clear()
+                ax3.clear()
 
-                # Top subplot: position-related, all in cm
                 ax1.plot(history_time, history_err_x, label="Error X (cm)", linewidth=2)
                 ax1.plot(history_time, history_err_y, label="Error Y (cm)", linewidth=2)
                 ax1.plot(history_time, history_height, label="Body Height (cm)", linewidth=2, color='green')
                 ax1.axvline(x=target_time, color='red', linestyle=':', linewidth=2, label=f"Target Time ({target_time:.1f}s)")
                 ax1.axhline(0, color='black', linestyle='-', linewidth=1)
-                ax1.set_title("Position Error and Body Height over Time (Velocity-based P2P, cubic spline)", fontsize=13)
+                ax1.set_title("Position Error and Body Height over Time (Velocity-based P2P, open-loop cubic spline)", fontsize=13)
                 ax1.set_ylabel("cm", fontsize=12)
                 ax1.legend(loc="best")
                 ax1.grid(True, alpha=0.3)
 
-                # Bottom subplot: orientation-related, all in degrees
                 ax2.plot(history_time, history_err_yaw, label="Error Yaw (deg)", linewidth=2, linestyle='--')
                 ax2.plot(history_time, history_roll, label="Roll (deg)", linewidth=2, color='purple')
                 ax2.plot(history_time, history_pitch, label="Pitch (deg)", linewidth=2, color='brown')
@@ -795,10 +753,21 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                 ax2.legend(loc="best")
                 ax2.grid(True, alpha=0.3)
 
+                ax3.plot(history_time, history_vel_x, label="Vel X (cm/s)", linewidth=2)
+                ax3.plot(history_time, history_vel_y, label="Vel Y (cm/s)", linewidth=2)
+                ax3.plot(history_time, history_vel_yaw, label="Yaw Rate (deg/s)", linewidth=2, linestyle='--')
+                ax3.axvline(x=target_time, color='red', linestyle=':', linewidth=2, label=f"Target Time ({target_time:.1f}s)")
+                ax3.axhline(0, color='black', linestyle='-', linewidth=1)
+                ax3.set_title("Base Velocities over Time", fontsize=14)
+                ax3.set_xlabel("Time Elapsed (Seconds)", fontsize=12)
+                ax3.set_ylabel("Speed", fontsize=12)
+                ax3.legend(loc="best")
+                ax3.grid(True, alpha=0.3)
+
                 fig.tight_layout()
 
                 if args_cli.plot_mode in ("save", "both"):
-                    plot_path = os.path.join(log_dir, f"vel_p2p_episode_plot_{episode_count:03d}.png")
+                    plot_path = os.path.join(log_dir, f"vel_p2p_OL_episode_plot_{episode_count:03d}.png")
                     fig.savefig(plot_path)
                     print(f"[DEBUG] Saved plot to: {plot_path}")
 
@@ -813,16 +782,16 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             history_err_x.clear()
             history_err_y.clear()
             history_err_yaw.clear()
+            history_vel_x.clear()
+            history_vel_y.clear()
+            history_vel_yaw.clear()
             history_height.clear()
             history_roll.clear()
             history_pitch.clear()
             history_time.clear()
             current_episode_time = 0.0
 
-            # exit logic:
-            #  --play_episode N : loop that one row forever (never exit)
-            #  --cycle          : loop through all rows forever (never exit)
-            #  neither          : play all rows once, then exit after num_episodes
+            # exit logic
             if args_cli.play_episode is not None and args_cli.once:
                 print(f"[INFO] --once: played episode {args_cli.play_episode} one time. Exiting.")
                 break
@@ -846,18 +815,17 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             # refresh per-episode budget + error-capture state
             target_time = plan["target_time"]
             episode_len = target_time + hold_time
-            
+
             captured_at_target = False
             captured_at_1s = False
             tgt_err_dist = tgt_err_yaw = tgt_err_x = tgt_err_y = 0.0
             tgt_vel_x = tgt_vel_y = tgt_vel_yaw = 0.0
+            target_time_mark = 0.0
             err_x_1s = err_y_1s = err_yaw_1s = 0.0
             vel_x_1s = vel_y_1s = vel_yaw_1s = 0.0
-            
+
             start_xy = robot.data.root_pos_w[0, :2].clone()
             ep_peak_cmd = 0.0
-
-
 
             if csv_file is not None:
                 csv_file.flush()
@@ -876,6 +844,13 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # close the simulator
     env.close()
+
+    if args_cli.video:
+        src_mp4 = os.path.join(video_folder, f"{video_prefix}-step-0.mp4")
+        dst_mp4 = os.path.join(video_folder, f"{video_prefix}.mp4")
+        if os.path.exists(src_mp4):
+            os.replace(src_mp4, dst_mp4)
+            print(f"[VIDEO] Saved video to: {dst_mp4}")
 
 
 if __name__ == "__main__":

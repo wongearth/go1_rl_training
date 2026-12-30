@@ -86,6 +86,29 @@ parser.add_argument("--once", action="store_true", default=False,
 
 parser.add_argument("--results_csv", type=str, default="results_p2pt.csv", help="Per-episode results output.")
 parser.add_argument("--append", action="store_true", default=False, help="Append to results_csv instead of overwriting.")
+parser.add_argument("--video_folder", type=str, default="", help="Output folder for recorded video (default: <log_dir>/videos/play).")
+parser.add_argument("--hold_time", type=float, default=1.1, help="Extra time (s) held at zero command after the reach, before resampling a new target.")
+parser.add_argument("--ortho_size", type=float, default=7.0, help="Orthographic top-down view span in meters.")
+parser.add_argument(
+    "--terrain",
+    type=str,
+    choices=["plane", "rough"],
+    default="plane",
+    help="Ground surface type: 'plane' (flat) or 'rough' (stock rugged-but-flat heightfield).",
+)
+parser.add_argument(
+    "--rough_range",
+    type=float,
+    nargs=2,
+    default=[0.01, 0.03],
+    help="Min and max height noise (m) for rough terrain (e.g., 0.01 0.03 for 1-3 cm bumps).",
+)
+parser.add_argument(
+    "--rough_step",
+    type=float,
+    default=0.01,
+    help="Height discretization step (m) for rough terrain.",
+)
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
@@ -106,6 +129,8 @@ sys.argv = [sys.argv[0]] + hydra_args
 # launch omniverse app
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
+
+import isaaclab.terrains as terrain_gen
 
 # AppLauncher's --anim_recording_enabled path enables the omni.physx.pvd
 # extension via Kit's own "--enable <ext>" convention, and leaves that
@@ -168,6 +193,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     agent_cfg: RslRlBaseRunnerCfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
 
+    # Ensure env timeout does not cut off target_time + hold_time
+    env_cfg.episode_length_s = max(float(env_cfg.episode_length_s), 10.0 + float(args_cli.hold_time))
+
     # ==========================================================
     # 🚨 UNLOCK RANDOM TARGET YAW 🚨
     # Force the generator to pick random angles (-180 to +180 deg)
@@ -194,7 +222,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # the eye height doesn't affect zoom (ORTHO_SIZE controls that) -- height
     # only needs to be above the robot. Tiny y offset avoids the straight-down
     # gimbal ambiguity that can flip the view.
-    env_cfg.viewer.eye = (0.0, 0.00, 20.0)
+    env_cfg.viewer.eye = (0.0, 0.00, 10.0)
     env_cfg.viewer.lookat = (0.0, 0.0, 0.0)
 
     # ---- EXTRA PROPRIOCEPTIVE SENSOR NOISE (before env build) ----
@@ -241,8 +269,59 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # set the log directory for the environment (works for all environment types)
     env_cfg.log_dir = log_dir
 
+    if args_cli.terrain == "rough":
+        r_min, r_max = args_cli.rough_range
+        terrain_seed = 42 + (args_cli.play_episode if args_cli.play_episode is not None else 0)
+
+        env_cfg.scene.terrain.terrain_type = "generator"
+        env_cfg.scene.terrain.max_init_terrain_level = None
+        env_cfg.scene.terrain.terrain_generator = terrain_gen.TerrainGeneratorCfg(
+            seed=terrain_seed,
+            size=(12.0, 12.0),          # Large enough for +/-1.5 m targets + 3.0 m OOB buffer
+            border_width=10.0,
+            num_rows=1,
+            num_cols=1,
+            horizontal_scale=0.1,
+            vertical_scale=0.005,
+            slope_threshold=0.75,
+            curriculum=False,
+            use_cache=False,
+            sub_terrains={
+                "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
+                    proportion=1.0,     # 100% rugged flat surface (no smooth tiles)
+                    noise_range=(r_min, r_max),
+                    noise_step=args_cli.rough_step,
+                    border_width=0.25,
+                ),
+            },
+        )
+        print(f"[INFO] Rough terrain enabled: noise_range=({r_min}, {r_max}) m, step={args_cli.rough_step} m")
+
+    # Use uniform local dome light (avoids S3 HDR timeout differences)
+    # env_cfg.scene.sky_light.spawn.texture_file = None
+    # env_cfg.scene.sky_light.spawn.intensity = 1500.0  # Increase (e.g., 2000.0) if still too dark, decrease (e.g., 1000.0) if too bright
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import AssetBaseCfg
+    from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+
+    # Match vel-CL's exact sky_light (even if MySceneCfg didn't define one)
+    env_cfg.scene.sky_light = AssetBaseCfg(
+        prim_path="/World/skyLight",
+        spawn=sim_utils.DomeLightCfg(
+            intensity=1000.0,
+            texture_file=f"{ISAAC_NUCLEUS_DIR}/Materials/Textures/Skies/PolyHaven/kloofendal_43d_clear_puresky_4k.hdr",
+        ),
+    )
+
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
+
+    import carb.settings
+    settings = carb.settings.get_settings()
+    settings.set("/rtx/post/histogram/enabled", False)
+    settings.set("/rtx/post/tonemap/cm2/exposure", 0.0)  # Adjust e.g. +0.5 (brighter) or -0.5 (darker) to fine-tune
+
 
     print("CONTACT SENSOR BODY ORDER:", env.unwrapped.scene.sensors["contact_forces"].body_names)
 
@@ -255,7 +334,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     #   ORTHO_SIZE = vertical extent of the view in METERS. Smaller = more zoomed
     #   in. ~2.0 frames a single Go1 tightly; ~4.0 shows more surrounding floor.
     # ==========================================================
-    ORTHO_SIZE = 7.0  # meters of vertical world span shown (shrink to zoom in)
+    ORTHO_SIZE = args_cli.ortho_size
+
     try:
         import omni.usd
         from pxr import UsdGeom, Sdf, Gf
@@ -284,13 +364,19 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # wrap for video recording
     if args_cli.video:
+        video_folder = args_cli.video_folder if args_cli.video_folder else os.path.join(log_dir, "videos", "play")
+        ep_str = f"ep{args_cli.play_episode:02d}" if args_cli.play_episode is not None else "ep_rand"
+        k_str = str(int(args_cli.noise_k)) if float(args_cli.noise_k).is_integer() else str(args_cli.noise_k)
+        video_prefix = f"video_{ep_str}_p2pt_{args_cli.noise_model}_k{k_str}"
+
         video_kwargs = {
-            "video_folder": os.path.join(log_dir, "videos", "play"),
+            "video_folder": video_folder,
+            "name_prefix": video_prefix,
             "step_trigger": lambda step: step == 0,
             "video_length": args_cli.video_length,
             "disable_logger": True,
         }
-        print("[INFO] Recording videos during training.")
+        print("[INFO] Recording videos during playback.")
         print_dict(video_kwargs, nesting=4)
         env = gym.wrappers.RecordVideo(env, **video_kwargs)
 
@@ -538,6 +624,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10), sharex=True)
 
     # ==========================================================
+    hold_time = float(args_cli.hold_time)
+
 
     # Simulate environment
     while simulation_app.is_running() and timestep < max_steps:
@@ -561,6 +649,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             final_dist = math.hypot(cx, cy)
             final_yaw = cyaw
             target_time = float(cmd_term._command[0, 4].item())
+            episode_len = target_time + hold_time
 
             # ---------- CAPTURE EXACTLY AT TARGET TIME ----------
             if (not captured_at_target) and (current_episode_time >= target_time):
@@ -726,7 +815,29 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             # Uses final_dist / final_yaw / target_time captured ABOVE,
             # BEFORE env.step() reset them to the next episode's target.
             # ==========================================================
-            if dones[0].item():
+            episode_over = (current_episode_time >= episode_len) or dones[0].item()
+            if episode_over:
+                # 1. Print why the env terminated early (if it did)
+                if dones[0].item():
+                    term_mgr = env.unwrapped.termination_manager
+                    fired = [name for name in term_mgr.active_terms if term_mgr.get_term(name)[0].item()]
+                    print(f"[DEBUG] Early env termination at t={current_episode_time:.2f}s (target={target_time:.2f}s) | reasons={fired}")
+
+                # 2. Prevent early terminations from being logged as 0.0 cm errors
+                if not captured_at_target:
+                    tgt_err_x = tgt_err_y = tgt_err_yaw = float("nan")
+                    tgt_vel_x = tgt_vel_y = tgt_vel_yaw = float("nan")
+                if not captured_at_1s:
+                    if dones[0].item():
+                        err_x_1s = err_y_1s = err_yaw_1s = float("nan")
+                        vel_x_1s = vel_y_1s = vel_yaw_1s = float("nan")
+                    else:
+                        err_x_1s, err_y_1s, err_yaw_1s = cx, cy, cyaw
+                        vel_x_1s = robot_asset.data.root_lin_vel_b[0, 0].item()
+                        vel_y_1s = robot_asset.data.root_lin_vel_b[0, 1].item()
+                        vel_yaw_1s = robot_asset.data.root_ang_vel_b[0, 2].item()
+
+            # if dones[0].item():
                 print(f"[DEBUG] Episode Complete! Final Error -> Distance: {final_dist*100:.2f} cm | Yaw: {abs(final_yaw)/math.pi*180:.1f} deg")
                 print(f"[DEBUG] Target Time was: {target_time:.2f}s | Episode lasted: {current_episode_time:.2f}s")
                 # ---------- WRITE SUMMARY ROW ----------
@@ -810,6 +921,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                     break
                 # -----------------------------------------
 
+                # If ended by hold_time (not env timeout/crash), reset before next episode
+                if not dones[0].item():
+                    env.reset()
+                    obs = env.get_observations()
+
                 # CSV mode: override the freshly-resampled target with the next row
                 if inject_commands:
                     next_ep = args_cli.play_episode if args_cli.play_episode is not None else episode_count
@@ -834,6 +950,14 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # close the simulator
     env.close()
+
+    if args_cli.video:
+        src_mp4 = os.path.join(video_folder, f"{video_prefix}-step-0.mp4")
+        dst_mp4 = os.path.join(video_folder, f"{video_prefix}.mp4")
+        if os.path.exists(src_mp4):
+            os.replace(src_mp4, dst_mp4)
+            print(f"[VIDEO] Saved video to: {dst_mp4}")
+
 
 
 if __name__ == "__main__":

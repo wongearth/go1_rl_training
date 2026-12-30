@@ -74,7 +74,7 @@ def load_and_analyze(filepath, policy_name, phase_mode):
         phase_title = "Target Time (tg)"
         
     # Mask out micro-commands
-    valid_mask = (cmd_dist >= 0.1) & (cmd_yaw >= 10.0)
+    valid_mask = (cmd_dist >= 0.20) & (cmd_yaw >= 30.0)
     
     plot_cmd_dist = cmd_dist[valid_mask]
     plot_cmd_yaw = cmd_yaw[valid_mask]

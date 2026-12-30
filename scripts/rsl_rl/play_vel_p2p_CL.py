@@ -60,7 +60,7 @@ parser.add_argument(
 )
 parser.add_argument("--export_csv", type=str, default="",
                     help="If set, write per-step time-series (episode, time, err_x/y/yaw, height, roll, pitch) to this CSV.")
-parser.add_argument("--ortho_size", type=float, default=0.0,
+parser.add_argument("--ortho_size", type=float, default=7.0,
                     help="If > 0, use an orthographic top-down camera with this vertical view span in meters "
                          "(e.g. 3.0 tight on the robot, 12.0 wide). 0 = leave the perspective camera as-is.")
 # --- P2P-via-velocity specific args ---
@@ -102,6 +102,7 @@ parser.add_argument("--drift_yaw_per_s", type=float, default=0.009)
 parser.add_argument("--noise_seed", type=int, default=0)
 parser.add_argument("--ts_episode", type=int, default=None,
                     help="If set, ONLY save timeseries data for this specific episode index (prevents giant CSVs).")
+parser.add_argument("--video_folder", type=str, default="", help="Output folder for recorded video (default: <log_dir>/videos/play).")
 
 
 # append RSL-RL cli arguments
@@ -267,6 +268,36 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             print(f"[CAMERA][WARN] could not set orthographic camera: {e}")
     # ==========================================================
 
+    # ORTHO_HEIGHT_M = 7.0  # vertical world span in meters (smaller = more zoomed in)
+    # try:
+    #     import omni.usd
+    #     from pxr import UsdGeom, Gf
+
+    #     stage = omni.usd.get_context().get_stage()
+    #     cam_path = "/OmniverseKit_Persp"
+    #     cam_prim = stage.GetPrimAtPath(cam_path)
+    #     if cam_prim and cam_prim.IsValid():
+    #         # 1. Exact straight-down pose (USD cameras look down local -Z, +X right, +Y up)
+    #         xform = UsdGeom.Xformable(cam_prim)
+    #         xform.ClearXformOpOrder()
+    #         xform.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 20.0))
+    #         # Optional: uncomment next line if you want world +X pointing UP instead of RIGHT
+    #         # xform.AddRotateZOp().Set(-90.0)
+
+    #         # 2. True orthographic projection matched to viewport aspect ratio
+    #         cam = UsdGeom.Camera(cam_prim)
+    #         cam.GetProjectionAttr().Set("orthographic")
+    #         res_w, res_h = env_cfg.viewer.resolution
+    #         aspect = float(res_w) / float(res_h)
+    #         v_ap = ORTHO_HEIGHT_M * 10.0
+    #         cam.GetVerticalApertureAttr().Set(v_ap)
+    #         cam.GetHorizontalApertureAttr().Set(v_ap * aspect)
+    #         print(f"[CAMERA] Exact 2D orthographic top-down set ({ORTHO_HEIGHT_M*aspect:.1f}m x {ORTHO_HEIGHT_M:.1f}m)")
+    # except Exception as e:
+    #     print(f"[CAMERA][WARN] could not set orthographic camera: {e}")
+
+
+
     # sanity: the velocity policy expects a base_velocity command term.
     try:
         term = env.unwrapped.command_manager.get_term("base_velocity")
@@ -281,16 +312,24 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         env = multi_agent_to_single_agent(env)
 
     # wrap for video recording
+    # wrap for video recording
     if args_cli.video:
+        video_folder = args_cli.video_folder if args_cli.video_folder else os.path.join(log_dir, "videos", "play")
+        ep_str = f"ep{args_cli.play_episode:02d}" if args_cli.play_episode is not None else "ep_rand"
+        k_str = str(int(args_cli.noise_k)) if float(args_cli.noise_k).is_integer() else str(args_cli.noise_k)
+        video_prefix = f"video_{ep_str}_vel_p2p_CL_{args_cli.noise_model}_k{k_str}"
+
         video_kwargs = {
-            "video_folder": os.path.join(log_dir, "videos", "play"),
+            "video_folder": video_folder,
+            "name_prefix": video_prefix,
             "step_trigger": lambda step: step == 0,
             "video_length": args_cli.video_length,
             "disable_logger": True,
         }
-        print("[INFO] Recording videos during training.")
+        print("[INFO] Recording videos during playback.")
         print_dict(video_kwargs, nesting=4)
         env = gym.wrappers.RecordVideo(env, **video_kwargs)
+
 
     # wrap around environment for rsl-rl
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
@@ -949,6 +988,13 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # close the simulator
     env.close()
+
+    if args_cli.video:
+        src_mp4 = os.path.join(video_folder, f"{video_prefix}-step-0.mp4")
+        dst_mp4 = os.path.join(video_folder, f"{video_prefix}.mp4")
+        if os.path.exists(src_mp4):
+            os.replace(src_mp4, dst_mp4)
+            print(f"[VIDEO] Saved video to: {dst_mp4}")
 
 
 if __name__ == "__main__":

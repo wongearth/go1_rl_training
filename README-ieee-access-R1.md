@@ -198,7 +198,7 @@ bash scripts/rsl_rl/generate_fig_ts_compare_clean.sh 84
 
 # for drift
 bash scripts/rsl_rl/generate_fig_ts_compare.sh 15 drift 3.0  
-bash scripts/rsl_rl/generate_fig_ts_compare.sh 58 none 0.0
+bash scripts/rsl_rl/generate_fig_ts_compare.sh 58 drift 0.0
 
 # for side-by-side comparison
 bash scripts/rsl_rl/generate_fig_ts_sidebyside_cubic_p2pt.sh 4 
@@ -249,7 +249,7 @@ python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_drift_k0.
 
 
 
-
+# ############### PUSH RECOVERY #################
 # ############## To see the effects if a push (spike in velocity) 0.2 second before the target time 0.2 seconds
 # <-- need file play_p2pt_single_push.py
 # -- linear
@@ -281,15 +281,11 @@ python scripts/rsl_rl/analyze_boundary_push.py --push_type angular
 # -> give data/fig/fig_boundary_push_recovery.pdf
 # and report in DEBUG window
 
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_boundary_push_linear.csv &&
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_boundary_push_angular.csv &&
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_vel_CL_boundary_push_linear.csv &&
+python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_vel_CL_boundary_push_angular.csv 
 
-
-python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_boundary_push_linear.csv
-
-python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_p2pt_boundary_push_angular.csv
-
-python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_vel_CL_boundary_push_linear.csv
-
-python scripts/rsl_rl/analyze_stats_summary.py --csv data/results_vel_CL_boundary_push_angular.csv
 
 # generate scaling plot
 # report
@@ -298,6 +294,10 @@ bash scripts/rsl_rl/analyze_percentage_error.sh drift 0
 bash scripts/rsl_rl/generate_scaling_scatter.sh drift 0 both
 # -> Generated data/fig/fig_error_scaling_k0_post.pdf and
 # -> Generated data/fig/fig_error_scaling_k0_target.pdf
+
+# for target and post in the same plot
+bash scripts/rsl_rl/generate_scaling_scatter_2x2.sh drift 0
+
 
 
 python scripts/rsl_rl/plot_push_recovery_stability_2x2.py
@@ -322,3 +322,144 @@ python scripts/rsl_rl/play_vel_p2p_CL.py \
     --noise_model drift \
     --noise_k 0.0 \
     --export_csv ts_p2pt_drift_k2_ep4.csv
+
+# ####### RECORD VIDEOS
+python scripts/rsl_rl/play_vel_p2p_CL.py \
+  --task Isaac-Go1-Velocity-Flat-Play-v0 \
+  --commands_csv p2p_commands.csv \
+  --play_episode 51 \
+  --once \
+  --num_envs 1 \
+  --noise_model drift \
+  --noise_k 0 \
+  --video \
+  --video_length 600 \
+  --video_folder data/videos \
+  --headless \
+  --hold_time 1.5\
+  --ortho_size 4
+
+
+python scripts/rsl_rl/play_p2pt_single.py \
+  --task Isaac-MC-P2P_Rel_Time-Play-v0 \
+  --commands_csv p2p_commands.csv \
+  --play_episode 51 \
+  --once \
+  --num_envs 1 \
+  --noise_model drift \
+  --noise_k 0 \
+  --video \
+  --video_length 600 \
+  --video_folder data/videos \
+  --headless \
+  --hold_time 1.5\
+  --ortho_size 6
+
+# one continous video
+python scripts/rsl_rl/play_vel_p2p_OL.py \
+    --task Isaac-Go1-Velocity-Flat-Play-v0 \
+    --commands_csv p2p_commands.csv \
+    --num_episodes 6 \
+    --video \
+    --video_length 1800 \
+    --video_folder videos/vel_OL \
+    --headless \
+    --noise_model drift \
+    --noise_k 0\
+    --ortho_size 6
+
+python scripts/rsl_rl/play_vel_p2p_CL.py \
+    --task Isaac-Go1-Velocity-Flat-Play-v0 \
+    --commands_csv p2p_commands.csv \
+    --num_episodes 6 \
+    --video \
+    --video_length 1800 \
+    --video_folder videos/vel_CL \
+    --headless \
+    --noise_model drift \
+    --noise_k 1\
+    --ortho_size 6
+
+python scripts/rsl_rl/play_p2pt_single.py \
+    --task Isaac-Go1-P2P_Rel_Time-Play-v0 \
+    --commands_csv p2p_commands.csv \
+    --video \
+    --video_length 1500 \
+    --video_folder videos/p2pt \
+    --headless \
+    --noise_model drift \
+    --noise_k 1\
+    --ortho_size 6
+
+# separate videos
+for i in {0..5}; do
+    python scripts/rsl_rl/play_vel_p2p_OL.py \
+        --task Isaac-Go1-Velocity-Flat-Play-v0 \
+        --commands_csv p2p_commands.csv \
+        --play_episode ${i} \
+        --once \
+        --video \
+        --video_length 300 \
+        --video_folder videos/vel_OL \
+        --headless
+done
+
+for i in {0..5}; do
+    python scripts/rsl_rl/play_vel_p2p_CL.py \
+        --task Isaac-Go1-Velocity-Flat-Play-v0 \
+        --commands_csv p2p_commands.csv \
+        --play_episode ${i} \
+        --once \
+        --video \
+        --video_length 300 \
+        --video_folder videos/vel_CL \
+        --headless \
+        --noise_model drift \
+        --noise_k 0
+done
+
+for i in {0..5}; do
+    python scripts/rsl_rl/play_p2pt_single_2.py \
+        --task Isaac-Go1-P2P_Rel_Time-Play-v0 \
+        --commands_csv p2p_commands.csv \
+        --play_episode ${i} \
+        --once \
+        --video \
+        --video_length 300 \
+        --video_folder videos/p2pt \
+        --headless \
+        --terrain rough \
+        --rough_range 0.02 0.05 \
+        --rough_step 0.02 \
+        --noise_model drift \
+        --noise_k 0
+done
+
+
+
+# TEST RUGGED SURFACE
+python scripts/rsl_rl/play_p2pt_single.py \
+    --task Isaac-Go1-P2P_Rel_Time-Play-v0 \
+    --commands_csv p2p_commands.csv \
+    --play_episode 3 \
+    --terrain rough \
+    --rough_range 0.01 0.05 \
+    --rough_step 0.01 \
+    --noise_model drift \
+    --noise_k 0
+
+
+# or run batch
+bash scripts/rsl_rl/collect_p2pt_noise_rough.sh \
+    Isaac-Go1-P2P_Rel_Time-Play-v0 none 0 100 "" "" p2p_commands.csv \
+    rough 0.01 0.05 0.01
+
+bash scripts/rsl_rl/collect_p2pt_noise_rough.sh \
+    Isaac-Go1-P2P_Rel_Time-Play-v0 drift 2 100 "" "" p2p_commands.csv \
+    rough 0.01 0.05 0.01
+
+
+# check wall time
+bash scripts/rsl_rl/check_wall_time.sh logs/rsl_rl/go1_velocity_flat
+
+bash scripts/rsl_rl/check_wall_time.sh logs/rsl_rl/go1_p2p_rel_time_rough

@@ -83,13 +83,13 @@ v_vel, p_vel = get_array('vel', 'vel'), get_array('p2p', 'vel')
 fig, axs = plt.subplots(2, 2, figsize=(3.4, 3.0))
 
 def plot_trend(ax, y_vel, y_vel_std, y_p2p, y_p2p_std, title, ylabel, show_legend=False):
-    ax.plot(k_vals, y_vel, 'o-', color='C0', label='CL-TVB')
+    ax.plot(k_vals, y_vel, 'o-', color='C0', label='CL-VTB')
     if y_vel_std is not None:
-        ax.fill_between(k_vals, y_vel - y_vel_std, y_vel + y_vel_std, color='C1', alpha=0.15)
+        ax.fill_between(k_vals, y_vel - y_vel_std, y_vel + y_vel_std, color='C0', alpha=0.15)
         
     ax.plot(k_vals, y_p2p, 's-', color='C1', label='P2P-T')
     if y_p2p_std is not None:
-        ax.fill_between(k_vals, y_p2p - y_p2p_std, y_p2p + y_p2p_std, color='C0', alpha=0.15)
+        ax.fill_between(k_vals, y_p2p - y_p2p_std, y_p2p + y_p2p_std, color='C1', alpha=0.15)
         
     ax.set_title(title)
     ax.set_xlabel('Odometry Drift Scale (k)')

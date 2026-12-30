@@ -2,7 +2,7 @@
 # Generate a side-by-side IEEE 2-column wide PDF comparing 3 methods:
 # OL-VB (Open-Loop), CL-VTB (Closed-Loop Replanning), and P2P-T.
 # Shared primary y-axes for cm/deg and cm/s / deg/s.
-# Usage: bash generate_ieee_pdf_3methods.sh <EPISODE> <NOISE_MODEL> <NOISE_K> [COMMANDS_CSV]
+# Usage: bash generate_fig_ts_sidebyside_3methods.sh <EPISODE> <NOISE_MODEL> <NOISE_K> [COMMANDS_CSV]
 
 set -u
 
@@ -24,36 +24,48 @@ VEL_CSV="data/ts_ep${EPISODE}_vel_CL_${NOISE_MODEL}_k${K_STR}.csv"
 P2P_CSV="data/ts_ep${EPISODE}_p2pt_${NOISE_MODEL}_k${K_STR}.csv"
 OUT_PDF="data/fig/fig_ts_ep${EPISODE}_compare_3methods_${NOISE_MODEL}_k${K_STR}.pdf"
 
-echo "[1/4] Running Open-Loop Cubic Velocity (OL-VB) Simulation..."
-python scripts/rsl_rl/play_vel_p2p_OL.py \
-    --task Isaac-Go1-Velocity-Flat-Play-v0 \
-    --commands_csv "${COMMANDS_CSV}" \
-    --play_episode "${EPISODE}" \
-    --once \
-    --headless \
-    --export_csv "${CUBIC_CSV}"
+if [[ -f "${CUBIC_CSV}" ]]; then
+    echo "[1/4] Found existing ${CUBIC_CSV}. Skipping simulation."
+else
+    echo "[1/4] Running Open-Loop Cubic Velocity (OL-VB) Simulation..."
+    python scripts/rsl_rl/play_vel_p2p_OL.py \
+        --task Isaac-Go1-Velocity-Flat-Play-v0 \
+        --commands_csv "${COMMANDS_CSV}" \
+        --play_episode "${EPISODE}" \
+        --once \
+        --headless \
+        --export_csv "${CUBIC_CSV}"
+fi
 
-echo "[2/4] Running Velocity Replanning (CL-VTB) Simulation..."
-python scripts/rsl_rl/play_vel_p2p_CL.py \
-    --task Isaac-Go1-Velocity-Flat-Play-v0 \
-    --commands_csv "${COMMANDS_CSV}" \
-    --play_episode "${EPISODE}" \
-    --once \
-    --headless \
-    --noise_model "${NOISE_MODEL}" \
-    --noise_k "${NOISE_K}" \
-    --export_csv "${VEL_CSV}"
+if [[ -f "${VEL_CSV}" ]]; then
+    echo "[2/4] Found existing ${VEL_CSV}. Skipping simulation."
+else
+    echo "[2/4] Running Velocity Replanning (CL-VTB) Simulation..."
+    python scripts/rsl_rl/play_vel_p2p_CL.py \
+        --task Isaac-Go1-Velocity-Flat-Play-v0 \
+        --commands_csv "${COMMANDS_CSV}" \
+        --play_episode "${EPISODE}" \
+        --once \
+        --headless \
+        --noise_model "${NOISE_MODEL}" \
+        --noise_k "${NOISE_K}" \
+        --export_csv "${VEL_CSV}"
+fi
 
-echo "[3/4] Running P2P-T Simulation..."
-python scripts/rsl_rl/play_p2pt_single.py \
-    --task Isaac-Go1-P2P_Rel_Time-Play-v0 \
-    --commands_csv "${COMMANDS_CSV}" \
-    --play_episode "${EPISODE}" \
-    --once \
-    --headless \
-    --noise_model "${NOISE_MODEL}" \
-    --noise_k "${NOISE_K}" \
-    --export_csv "${P2P_CSV}"
+if [[ -f "${P2P_CSV}" ]]; then
+    echo "[3/4] Found existing ${P2P_CSV}. Skipping simulation."
+else
+    echo "[3/4] Running P2P-T Simulation..."
+    python scripts/rsl_rl/play_p2pt_single.py \
+        --task Isaac-Go1-P2P_Rel_Time-Play-v0 \
+        --commands_csv "${COMMANDS_CSV}" \
+        --play_episode "${EPISODE}" \
+        --once \
+        --headless \
+        --noise_model "${NOISE_MODEL}" \
+        --noise_k "${NOISE_K}" \
+        --export_csv "${P2P_CSV}"
+fi
 
 echo "[4/4] Generating IEEE 2-column wide PDF (2x3 Grid)..."
 
@@ -98,7 +110,7 @@ for w in [wz_cub, wz_vel, wz_p2p]:
     w *= (180.0 / np.pi)
 
 # Create 2x3 grid fitting 7.16 inches wide by 3.6 inches tall
-fig, axs = plt.subplots(2, 3, figsize=(7.16, 3.0), sharex=True)
+fig, axs = plt.subplots(2, 3, figsize=(7.16, 2.5), sharex=True)
 
 # ---------------- ROW 1: ERROR (cm & deg on SAME scale) ----------------
 axs[0, 1].sharey(axs[0, 0])
